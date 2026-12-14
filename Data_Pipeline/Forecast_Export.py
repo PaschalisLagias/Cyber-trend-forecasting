@@ -23,6 +23,7 @@ import csv
 import torch
 import numpy as np
 import pandas as pd
+from matplotlib import pyplot
 from pathlib import Path
 from collections import defaultdict
 from typing import Any, Dict, List
@@ -31,7 +32,7 @@ import sys
 # --- Path Configuration ---
 # from config.Paths import *
 from config.Paths import (
-    BMTGNN_WORKING_TXT, BMTGNN_DIR, ROOT_DIR, BMTGNN_SM_DATA_G_CSV,
+    BMTGNN_WORKING_TXT, BMTGNN_DIR, BMTGNN_SM_DATA_CSV,
     BMTGNN_PREDICTIONS, BMTGNN_CONFIDENCE, BMTGNN_HISTORY, BMTGNN_NAMES,
     BMTGNN_EXPLAINABILITY_DIR
     )
@@ -45,12 +46,7 @@ if str(PROJECT_ROOT) not in sys.path:
 # Inherit paths directly from Config
 DATA_FILE = BMTGNN_WORKING_TXT 
 MODEL_FILE = BMTGNN_DIR / 'model' / 'Bayesian' / 'o_model.pt'
-MAPPING_FILE = ROOT_DIR / 'Data_Pipeline' / 'column_mapping.csv'
-LEGACY_HEADER_FILE = BMTGNN_SM_DATA_G_CSV
-
-# # Legacy paths required for structural mapping (Updated to point to Zaid's original file)
-# # --- Mark 2 Legacy Path (Maintained for Reproducibility) ---
-# LEGACY_NODES_FILE = PROJECT_ROOT / 'B-MTGNN' / 'data' / 'data.csv'
+TARGET_HEADER_FILE = BMTGNN_SM_DATA_CSV
 
 # --- The Fix: Inject B-MTGNN into the Python Path ---
 B_MTGNN_DIR = PROJECT_ROOT / 'B-MTGNN'
@@ -118,34 +114,69 @@ def consistent_name(name: str) -> str:
     return result
 
 
-def create_columns(legacy_header_path, mapping_csv_path):
+def create_columns(target_header_path):
     """
-    Constructs ordered column names for Mark 3 dataset by translating
-    legacy header ordering through the column mapping table.
+    Reads target feature names in the same order used to prepare sm_data.txt.
     """
-    
-    # 1. Read legacy header to establish exact column order
-    legacy_df = pd.read_csv(legacy_header_path, nrows=0)
-    legacy_cols = [c for c in legacy_df.columns if 'date' not in c.lower() and 'month' not in c.lower()]
-    
-    # 2. Read column mapping dictionary
-    mapping_df = pd.read_csv(mapping_csv_path)
-    mapping_dict = dict(zip(mapping_df['Legacy_Node_Name'], mapping_df['New_Dataset_Column']))
-    mapping_dict["Solution_MACHINE LEARNING_Mentions"] = "Solution_ML/DL_Papers"
-    
-    # 3. Construct ordered list of new column names
-    col_name = []
-    col_index = {}
-    for old_col in legacy_cols:
-        new_col = mapping_dict.get(old_col)
-        if not new_col:
-            raise KeyError(f"No mapping found for legacy node '{old_col}'")
-        col_name.append(new_col)
-        
-    for i, c in enumerate(col_name):
-        col_index[c] = i
-        
-    return col_name, col_index
+    target_df = pd.read_csv(target_header_path, nrows=0)
+    col_names = [
+        column for column in target_df.columns
+        if 'date' not in column.lower() and 'month' not in column.lower()
+    ]
+    col_index = {column: index for index, column in enumerate(col_names)}
+    return col_names, col_index
+
+
+def visualize_saliency_map(
+        saliency_map: torch.Tensor,
+        node_name: str
+        ) -> None:
+    """
+    Normalize, plot, and save a forecast saliency map.
+
+    :param saliency_map: Saliency values shaped as forecast steps by input
+        timesteps.
+    :param node_name: Name of the forecast node being explained.
+    """
+    if saliency_map.ndim != 2:
+        raise ValueError(
+            'saliency_map must have shape [forecast_steps, input_timesteps].'
+        )
+
+    saliency_map = saliency_map.detach().cpu()
+    saliency_min = saliency_map.min()
+    saliency_range = saliency_map.max() - saliency_min
+    if saliency_range > 0:
+        saliency_map = (saliency_map - saliency_min) / saliency_range
+    else:
+        saliency_map = torch.zeros_like(saliency_map)
+
+    saliency_array = saliency_map.numpy()
+    forecast_steps, input_timesteps = saliency_array.shape
+
+    pyplot.figure(figsize=(8, 8))
+    pyplot.imshow(
+        saliency_array, cmap='YlGnBu', interpolation='nearest',
+        aspect='auto', vmin=0.0, vmax=1.0
+    )
+    pyplot.colorbar()
+    pyplot.title(consistent_name(node_name), fontsize=20)
+    pyplot.xlabel('Past timesteps', fontsize=20)
+    pyplot.ylabel('Future timesteps', fontsize=20)
+    pyplot.xticks(
+        range(input_timesteps),
+        [f'N-{step}' for step in range(input_timesteps, 0, -1)]
+    )
+    pyplot.yticks(
+        range(forecast_steps),
+        [f'N+{step}' for step in range(1, forecast_steps + 1)]
+    )
+
+    file_name = consistent_name(node_name).replace(' ', '_')
+    output_path = BMTGNN_EXPLAINABILITY_DIR / f'{file_name}_SM.pdf'
+    BMTGNN_EXPLAINABILITY_DIR.mkdir(parents=True, exist_ok=True)
+    pyplot.savefig(output_path, format='pdf', bbox_inches='tight')
+    pyplot.show()
 
 
 def save_attention_scores(scores: torch.Tensor, names: List[str]) -> None:
@@ -201,11 +232,58 @@ def extract_forecast():
         print(f"Failed to load sm_data.txt: {e}")
         sys.exit(1)
 
-    # For Mark 3 Execution:
-    col_names, _ = create_columns(LEGACY_HEADER_FILE, MAPPING_FILE)
-    
-    # NOTE: To revert to Mark 2, simply change the above line to:
-    # col_names, _ = create_columns(LEGACY_NODES_FILE, is_mark3=False)
+    col_names, col_index = create_columns(TARGET_HEADER_FILE)
+    if len(col_index) != len(col_names):
+        raise ValueError('Target feature headers must be unique.')
+    if len(col_names) != m:
+        raise ValueError(
+            f'Feature/header mismatch: sm_data.txt has {m} columns, '
+            f'but {TARGET_HEADER_FILE.name} has {len(col_names)} features.'
+        )
+
+    saliency_targets = ('Malware-ALL', 'Password Attack-ALL')
+    missing_targets = [
+        target for target in saliency_targets if target not in col_index
+    ]
+    if missing_targets:
+        raise KeyError(
+            f'Saliency targets are missing from target headers: '
+            f'{missing_targets}.'
+        )
+
+    comparison_pairs = (
+        (
+            'Malware-ALL',
+            'Password Attack-ALL',
+            'Malware',
+            'Password Attack'
+        ),
+        (
+            'Mentions-Adversarial Attack',
+            'Solution_ADVERSARIAL TRAINING_Mentions',
+            'Adversarial Attack',
+            'Adversarial Training'
+        ),
+        (
+            'Mentions-Dropper',
+            'Solution_STATIC ANALYSIS_Mentions',
+            'Dropper',
+            'Static Analysis'
+        )
+    )
+    comparison_features = {
+        feature
+        for feature_1, feature_2, _, _ in comparison_pairs
+        for feature in (feature_1, feature_2)
+    }
+    missing_comparison_features = sorted(
+        feature for feature in comparison_features if feature not in col_index
+    )
+    if missing_comparison_features:
+        raise KeyError(
+            'Data-comparison features are missing from target headers: '
+            f'{missing_comparison_features}.'
+        )
 
     # 3. Normalise Data (Required by the model architecture)
     scale = np.ones(m)
@@ -225,6 +303,11 @@ def extract_forecast():
     X = torch.unsqueeze(X, dim=1)
     # FIX: Push X to the GPU
     X = X.transpose(2, 3).to(torch.float).to(device)
+    if X.shape[2] != len(col_names):
+        raise ValueError(
+            f'Input tensor has {X.shape[2]} nodes, but the target headers '
+            f'have {len(col_names)} features.'
+        )
 
     # 5. Load Model
     print(f"Loading model weights from: {MODEL_FILE.relative_to(PROJECT_ROOT)}")
@@ -234,6 +317,16 @@ def extract_forecast():
     
     # FIX: Ensure model is explicitly on the GPU
     model.to(device)
+    if model.num_nodes != len(col_names):
+        raise ValueError(
+            f'Model expects {model.num_nodes} nodes, but the target headers '
+            f'have {len(col_names)} features.'
+        )
+    if model.seq_length != X.shape[3]:
+        raise ValueError(
+            f'Model expects {model.seq_length} input timesteps, but the input '
+            f'window has {X.shape[3]}.'
+        )
 
     # 6. Bayesian Estimation (Monte Carlo Runs)
     num_runs = 30
@@ -255,10 +348,18 @@ def extract_forecast():
     print("Calculating Bayesian Mean and 95% Confidence Intervals...")
     Y = torch.mean(outputs, dim=0)
     std_dev = torch.std(outputs, dim=0)
+    if Y.ndim != 2 or Y.shape[1] != len(col_names):
+        raise ValueError(
+            f'Forecast output must have shape [forecast_steps, '
+            f'{len(col_names)} nodes]; received {tuple(Y.shape)}.'
+        )
+    if Y.shape[0] == 0:
+        raise ValueError('Forecast output contains no forecast steps.')
     
     z = 1.96 # Z-score for 95% confidence
     # FIX: Use np.sqrt to avoid CPU tensor initialisation crash
     confidence = z * std_dev / np.sqrt(num_runs)
+    Y_unscaled = Y.cpu().numpy() * scale
 
     # Extract attention scores
     model.eval()
@@ -270,33 +371,58 @@ def extract_forecast():
     names = [consistent_name(c) for c in names]
 
     # Column name indexes for plotting attention scores
-    attacks = list(range(16))
-    attacks_papers = list(range(16, 26))
-    solutions_papers = list(range(26, 123))
+    attacks = list(range(0, 16))
+    solutions_papers = list(range(44, 142))
+    attacks_papers = list(range(16, 42))
+    wars = list(range(42, 43))
+    holidays = list(range(43, 44))
 
     # Plot attention scores
-    model.visualize_attention_scores(
-        names, attacks, attacks, 'Attacks_Attacks', 'Attacks', 'Attacks'
-    )
-    model.visualize_attention_scores(
-        names, attacks_papers, attacks, 'Attacks_Papers_Attacks',
-        'Attacks', 'Attacks Papers'
-    )
-    model.visualize_attention_scores(
-        names, solutions_papers, attacks, 'PATs_Attacks', 'Attacks', 'PATs'
-    )
-    model.visualize_attention_scores(
-        names, solutions_papers, solutions_papers, 'PATs_PATs', 'PATs', 'PATs'
-    )
-    model.visualize_attention_scores(
-        names, solutions_papers, attacks_papers, 'PATs_Attacks_Papers',
-        'Attacks Papers', 'PATs'
-    )
+    model.visualize_attention_scores(names, attacks, solutions_papers,
+                                     'Attacks_PATs', 'PATs', 'Attacks')
+    model.visualize_attention_scores(names, attacks, attacks_papers,
+                                     'Attacks_&_Papers', 'Papers', 'Attacks')
+    model.visualize_attention_scores(names, attacks, wars,
+                                     'Attacks_Wars', 'Wars', 'Attacks')
+
+    model.visualize_attention_scores(names, attacks, holidays,
+                                    'Attacks_Holidays', 'Holidays', 'Attacks')
+    model.visualize_attention_scores(names, attacks, attacks,
+                                     'Attacks_Attacks', 'Attacks', 'Attacks')
+    model.visualize_attention_scores(names, solutions_papers, solutions_papers,
+                                     'PATs_PATs', 'PATs', 'PATs')
+
+    for feature_1, feature_2, label_1, label_2 in comparison_pairs:
+        series = [
+            torch.from_numpy(
+                np.concatenate((
+                    rawdat[-P:, col_index[feature]],
+                    Y_unscaled[:, col_index[feature]]
+                ))
+            )
+            for feature in (feature_1, feature_2)
+        ]
+        model.visualize_data(
+            series[0],
+            series[1],
+            label_1,
+            label_2,
+            history_length=P
+        )
+
+    for target_node in saliency_targets:
+        target_node_idx = col_index[target_node]
+        saliency_by_step = [
+            model.compute_saliency(
+                X, forecast_step, target_node_idx, time=True
+            )[0, 0]
+            for forecast_step in range(Y.shape[0])
+        ]
+        visualize_saliency_map(torch.stack(saliency_by_step), target_node)
 
     # 8. Inverse Transform (Scale back to real counts)
     # FIX: Pull GPU tensors to CPU and convert to numpy BEFORE multiplying by the numpy scale array
     dat_unscaled = dat * scale
-    Y_unscaled = Y.cpu().numpy() * scale
     confidence_unscaled = confidence.cpu().numpy() * scale
 
     # 9. Format Tensors to NumPy Arrays 
