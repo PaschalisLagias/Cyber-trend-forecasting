@@ -157,7 +157,7 @@ class DataLoaderS(object):
         columns = []
 
         # Read the CSV file of the dataset
-        with open('data/sm_data_g.csv', 'r') as f:
+        with open('data/sm_data.csv', 'r') as f:
             reader = csv.reader(f)
             # Read the first row
             col = [c for c in next(reader)]
@@ -182,12 +182,8 @@ class DataLoaderS(object):
     # by Zaid et al.
     # returns column names within dataset    
     def create_columns(self):
-        file_name = 'data/data.csv'
-        if self.m == 123:
-            file_name = 'data/sm_data_g.csv'
-
         # Read the CSV file of the dataset
-        with open(file_name, 'r') as f:
+        with open('data/sm_data.csv', 'r') as f:
             reader = csv.reader(f)
             # Read the first row
             col = [c for c in next(reader)]
