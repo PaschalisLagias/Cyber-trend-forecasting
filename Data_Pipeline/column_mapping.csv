@@ -15,6 +15,22 @@ Brute Force Attack-ALL,Brute Force Attack-ALL
 Backdoor-ALL,Backdoor-ALL
 Botnet-ALL,Botnet-ALL
 Cryptojacking-ALL,Cryptojacking-ALL
+Mentions-DDoS,Papers_DDoS
+Mentions-Phishing,Papers_Phishing
+Mentions-Ransomware,Papers_Ransomware
+Mentions-Password Attack,Papers_Password_Attack
+Mentions-Account Hijacking,Papers_Account_Hijacking
+Mentions-Trojan,Papers_Trojan
+Mentions-Vulnerability,Papers_Vulnerability
+Mentions-Zero-day,Papers_Zero_day
+Mentions-Advanced persistent threat,Papers_Advanced_Persistent_Threat
+Mentions-Malware,Papers_Malware
+Mentions-Disinformation/Misinformation,Papers_Disinformation/Misinformation
+Mentions-Targeted Attack,Papers_Targeted_Attack
+Mentions-Brute Force Attack,Papers_Brute_Force_Attack
+Mentions-Backdoor,Papers_Backdoor
+Mentions-Botnet,Papers_Botnet
+Mentions-Cryptojacking,Papers_Cryptojacking
 Mentions-MITM,Papers_MITM
 Mentions-DNS Spoofing,Papers_DNS_Spoofing
 Mentions-Dropper,Papers_Dropper
@@ -25,11 +41,15 @@ Mentions-Deepfake,Papers_Deepfake
 Mentions-Supply Chain,Papers_Supply_Chain
 Mentions-IoT Device Attack,Papers_IoT_Device_Attack
 Mentions-Session Hijacking,Papers_Session_Hijacking
+WAR/CONFLICT ALL,War_Conflict_All
+Holidays,Holidays
 Solution_BLOCKCHAIN_Mentions,Solution_BLOCKCHAIN_Papers
 Solution_ACCESS CONTROL_Mentions,Solution_ACCESS_CONTROL_Papers
 Solution_ENCRYPTION_Mentions,Solution_ENCRYPTION_Papers
 Solution_SUPPLY CHAIN RISK MANAGEMENT_Mentions,Solution_SUPPLY_CHAIN_RISK_MANAGEMENT_Papers
 Solution_IDENTITY MANAGEMENT_Mentions,Solution_IDENTITY_MANAGEMENT_Papers
+Solution_ML/DL_Mentions,Solution_ML/DL_Papers
+Solution_NLP/LLM_Mentions,Solution_NLP/LLM_Papers
 Solution_ANOMALY DETECTION_Mentions,Solution_ANOMALY_DETECTION_Papers
 Solution_CRYPTOGRAPHY_Mentions,Solution_CRYPTOGRAPHY_Papers
 Solution_PENETRATION TESTING_Mentions,Solution_PENETRATION_TESTING_Papers
