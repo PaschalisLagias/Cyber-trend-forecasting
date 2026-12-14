@@ -324,6 +324,136 @@ class GTNet(nn.Module):
             return x, self.attention_scores
         return x
 
+    def compute_saliency(
+            self,
+            input_: torch.Tensor,
+            time_step: int,
+            node_idx: int,
+            time: bool = False
+            ) -> torch.Tensor:
+        """
+        Compute input-gradient saliency for one forecast step and target node.
+
+        :param input_: Input window with shape [1, channels, nodes, timesteps].
+        :param time_step: Forecast-step index to explain.
+        :param node_idx: Output-node index to explain.
+        :param time: If True, reduce gradients across input nodes to return
+            importance over input timesteps; otherwise reduce across timesteps.
+        :return: Absolute-gradient saliency, retaining batch and channel axes.
+        """
+        if input_.ndim != 4 or input_.shape[0] != 1:
+            raise ValueError(
+                'input_ must have shape [1, channels, nodes, timesteps].'
+            )
+
+        if not input_.is_floating_point():
+            raise TypeError('input_ must have a floating-point dtype.')
+
+        if input_.shape[2] != self.num_nodes:
+            raise ValueError(
+                f'input_ has {input_.shape[2]} nodes; expected '
+                f'{self.num_nodes}.'
+            )
+
+        if input_.shape[3] != self.seq_length:
+            raise ValueError(
+                f'input_ has {input_.shape[3]} timesteps; expected '
+                f'{self.seq_length}.'
+            )
+
+        input_with_grad = input_.detach().requires_grad_(True)
+        with torch.enable_grad():
+            output = self(input_with_grad)
+            if (
+                output.ndim != 4 or output.shape[0] != 1 or output.shape[3] != 1
+            ):
+                raise ValueError(
+                    'model output must have shape [1, forecast_steps, nodes, 1].'
+                )
+            if not 0 <= time_step < output.shape[1]:
+                raise IndexError(
+                    f'time_step {time_step} is outside the forecast range '
+                    f'[0, {output.shape[1]}).'
+                )
+            if not 0 <= node_idx < output.shape[2]:
+                raise IndexError(
+                    f'node_idx {node_idx} is outside the node range '
+                    f'[0, {output.shape[2]}).'
+                )
+
+            target = output[0, time_step, node_idx, 0]
+            gradient = torch.autograd.grad(target, input_with_grad)[0]
+
+        reduction_dim = -2 if time else -1
+        return gradient.abs().max(dim=reduction_dim)[0]
+
+    def visualize_data(
+            self,
+            t1: torch.Tensor,
+            t2: torch.Tensor,
+            label1: str,
+            label2: str,
+            history_length: int = 10
+            ) -> None:
+        """
+        Plot two historical-plus-forecast series and save them as a PDF.
+
+        :param t1: First series, containing history followed by forecast values.
+        :param t2: Second series, containing history followed by forecast values.
+        :param label1: Label for the first series.
+        :param label2: Label for the second series.
+        :param history_length: Number of historical values before the forecast.
+        """
+        if t1.ndim != 1 or t2.ndim != 1:
+            raise ValueError('Both series must be one-dimensional tensors.')
+        if t1.numel() == 0 or t1.numel() != t2.numel():
+            raise ValueError('Both series must have the same non-zero length.')
+        if not 0 < history_length < t1.numel():
+            raise ValueError(
+                'history_length must be greater than zero and smaller than '
+                'the series length.'
+            )
+
+        values = (t1.detach().cpu(), t2.detach().cpu())
+        labels = (label1, label2)
+        timesteps = [
+            f'N-{step}'
+            for step in range(history_length, 0, -1)
+        ] + [
+            f'N+{step}'
+            for step in range(1, t1.numel() - history_length + 1)
+        ]
+
+        pyplot.figure(figsize=(10, 6))
+        for subplot_index, (series, label) in enumerate(
+                zip(values, labels), start=1):
+            pyplot.subplot(2, 1, subplot_index)
+            sns.heatmap(
+                series.reshape(1, -1).numpy(),
+                cmap='YlGnBu',
+                annot=False,
+                fmt='.2f',
+                xticklabels=timesteps,
+                yticklabels=False
+            )
+            pyplot.axvline(
+                x=history_length,
+                color='red',
+                linestyle='-',
+                linewidth=2
+            )
+            pyplot.title(label)
+
+        pyplot.tight_layout()
+        output_dir = Path(__file__).resolve().parent / 'explainability'
+        output_dir.mkdir(parents=True, exist_ok=True)
+        pyplot.savefig(
+            output_dir / f'Data_{label1}_{label2}.pdf',
+            format='pdf',
+            bbox_inches='tight'
+        )
+        pyplot.show()
+
     def visualize_sample_attention_scores(self) -> None:
         """
         Plot the first ten nodes from the most recent forward pass.
@@ -404,12 +534,8 @@ class GTNet(nn.Module):
             )
 
         pyplot.title(f'Attention Scores: {x_axis_label} - {y_axis_label}')
-        heatmap.set_xticklabels(
-            heatmap.get_xticklabels(), rotation=90, fontsize=9
-        )
-        heatmap.set_yticklabels(
-            heatmap.get_yticklabels(), rotation=0, fontsize=9
-        )
+        heatmap.set_xticklabels(heatmap.get_xticklabels(), rotation=90, fontsize=9)
+        heatmap.set_yticklabels(heatmap.get_yticklabels(), rotation=0, fontsize=9)
 
         heatmap.set_xlabel(x_axis_label, labelpad=12)
         heatmap.set_ylabel(y_axis_label, labelpad=12)
